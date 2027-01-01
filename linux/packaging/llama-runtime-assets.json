@@ -1,0 +1,28 @@
+{
+  "schema_version": 1,
+  "release": "b13070",
+  "upstream": "https://github.com/ggml-org/llama.cpp",
+  "host": {"os": "linux", "architecture": "x86_64"},
+  "server_executable": {"relative_path": "ggml-rpc-server"},
+  "backends": {
+    "cuda": {
+      "directory": "cuda",
+      "toolkit": "12.8",
+      "archive": "llama-b13070-bin-ubuntu-cuda-12.8-x64.tar.gz",
+      "archive_size": 230501048,
+      "archive_sha256": "49e8459bfad3d2d2632122599e12eb7b31a8f3eeb8004b1f0288661ad361840d",
+      "runtime_archive": "cudart-llama-b13070-bin-ubuntu-cuda-12.8-x64.tar.gz",
+      "runtime_archive_size": 594379619,
+      "runtime_archive_sha256": "cb8d4fda87957fa0fd67b02f5bcf45ff4cd1185d9833b61dce6dc70c3197a8fc",
+      "required_files": ["libggml-cuda.so", "libggml-rpc.so", "libcudart.so.12", "libcublas.so.12", "libcublasLt.so.12"]
+    },
+    "vulkan": {
+      "directory": "vulkan",
+      "toolkit": null,
+      "archive": "llama-b13070-bin-ubuntu-vulkan-x64.tar.gz",
+      "archive_size": 36641397,
+      "archive_sha256": "eb2142731986c3fcc9b3225e52cf173b3118f12423e783af07dc40a3cdbbfee8",
+      "required_files": ["libggml-vulkan.so", "libggml-rpc.so"]
+    }
+  }
+}

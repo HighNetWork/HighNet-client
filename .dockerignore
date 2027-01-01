@@ -1,0 +1,17 @@
+.git
+.venv
+venv
+build
+dist
+backups
+models
+qemu
+llama-runtime
+frontend
+OpenVPN
+__pycache__
+*.py[cod]
+*.qcow2
+*.sqlite3
+.env
+.env.*

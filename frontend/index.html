@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html lang="ru">
+  <head>
+    <meta charset="UTF-8" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#17151c" />
+    <title>HighNet — управление узлом</title>
+    <style>
+      html, body, #root { min-height: 100%; margin: 0; background: #17151c; color: #f6f3fb; }
+      #root:empty {
+        min-height: 100vh;
+        background:
+          radial-gradient(ellipse at 12% 2%, rgba(119,74,164,.18), transparent 34rem),
+          #17151c url('/highnet-logo.png') center calc(50% - 34px) / 116px auto no-repeat;
+      }
+      #root:empty::before {
+        content: '';
+        position: fixed;
+        top: calc(50% + 24px);
+        left: calc(50% - 13px);
+        width: 26px;
+        height: 26px;
+        border: 2px solid rgba(182,138,250,.2);
+        border-top-color: #b68afa;
+        border-radius: 50%;
+        animation: bootstrap-spin .8s linear infinite;
+      }
+      #root:empty::after {
+        content: 'Загружаем узел HighNet';
+        position: fixed;
+        top: calc(50% + 65px);
+        left: 0;
+        width: 100%;
+        color: #a49cab;
+        font: 13px Manrope, Arial, sans-serif;
+        text-align: center;
+      }
+      @keyframes bootstrap-spin { to { transform: rotate(360deg); } }
+      @media (prefers-reduced-motion: reduce) {
+        #root:empty::before { animation-duration: 2s; }
+      }
+    </style>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=Limelight&family=Manrope:wght@200..800&display=swap" rel="stylesheet" />
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

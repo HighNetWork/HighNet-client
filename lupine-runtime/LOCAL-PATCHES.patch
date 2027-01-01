@@ -1,0 +1,115 @@
+--- PR-head/cuda_server.cpp
++++ build-source/cuda_server.cpp
+@@ -34,6 +34,7 @@
+ #include <vector>
+ 
+ #include <list>
++#include <map>
+ 
+ #include "cuda_compat.h"
+ 
+@@ -3847,11 +3848,32 @@
+ // Fixed-address hints are honored only in a low band; above roughly 1 TiB the
+ // driver fails, and higher still cuMemAddressReserve does not return at all, so
+ // the window is stated rather than discovered.
+-static constexpr uintptr_t LUPINE_WIN_VA_BASE = UINT64_C(0x2000000000);
+ static constexpr size_t LUPINE_WIN_VA_SIZE = UINT64_C(0x4000000000);
++static std::mutex lupine_windows_va_mutex;
++static CUdeviceptr lupine_windows_va_base = 0;
++static std::map<uintptr_t, size_t> lupine_windows_va_connections;
++bool lupine_windows_ensure_context();
+ 
+ bool lupine_windows_va_window(lupine_va_window *window) {
+-  *window = {LUPINE_WIN_VA_BASE, LUPINE_WIN_VA_SIZE};
++  if (window == nullptr || !lupine_windows_ensure_context()) {
++    return false;
++  }
++  std::lock_guard<std::mutex> lock(lupine_windows_va_mutex);
++  if (lupine_windows_va_base == 0) {
++    CUdeviceptr reserved = 0;
++    const CUresult result =
++        cuMemAddressReserve(&reserved, LUPINE_WIN_VA_SIZE, 0, 0, 0);
++    if (result != CUDA_SUCCESS || reserved == 0) {
++      const char *name = nullptr;
++      cuGetErrorName(result, &name);
++      LUPINE_LOG_ERROR("Windows CUDA VA window reservation failed: "
++                       << (name == nullptr ? "unknown CUDA error" : name));
++      return false;
++    }
++    lupine_windows_va_base = reserved;
++  }
++  *window = {static_cast<uintptr_t>(lupine_windows_va_base),
++             LUPINE_WIN_VA_SIZE};
+   return true;
+ }
+ 
+@@ -3884,25 +3906,41 @@
+ }
+ 
+ int lupine_windows_va_reserve(conn_t *conn, uintptr_t base, size_t size) {
+-  (void)conn;
+-  if (!lupine_windows_ensure_context()) {
+-    return -1;
+-  }
+-  CUdeviceptr reserved = 0;
+-  if (cuMemAddressReserve(&reserved, size, 0, base, 0) != CUDA_SUCCESS) {
+-    return -1;
+-  }
+-  // The address is a hint. A driver that placed the range elsewhere has not
+-  // given us identity, so hand it back and let the peer try another slot.
+-  if (reserved != base) {
+-    cuMemAddressFree(reserved, size);
++  if (conn == nullptr || size == 0 || !lupine_windows_ensure_context()) {
++    return -1;
++  }
++  std::lock_guard<std::mutex> lock(lupine_windows_va_mutex);
++  const uintptr_t window_base =
++      static_cast<uintptr_t>(lupine_windows_va_base);
++  if (window_base == 0 || base < window_base || size > LUPINE_WIN_VA_SIZE ||
++      base - window_base > LUPINE_WIN_VA_SIZE - size) {
++    return -1;
++  }
++  const auto next = lupine_windows_va_connections.lower_bound(base);
++  if (next != lupine_windows_va_connections.end() &&
++      next->first - base < size) {
++    return -1;
++  }
++  if (next != lupine_windows_va_connections.begin()) {
++    const auto previous = std::prev(next);
++    if (previous->second > base - previous->first) {
++      return -1;
++    }
++  }
++  try {
++    lupine_windows_va_connections.emplace(base, size);
++  } catch (const std::bad_alloc &) {
+     return -1;
+   }
+   return 0;
+ }
+ 
+ void lupine_windows_va_release(conn_t *conn) {
+-  cuMemAddressFree(static_cast<CUdeviceptr>(conn->va_base), conn->va_size);
++  if (conn == nullptr) {
++    return;
++  }
++  std::lock_guard<std::mutex> lock(lupine_windows_va_mutex);
++  lupine_windows_va_connections.erase(conn->va_base);
+ }
+ 
+ const rpc_va_provider lupine_windows_va_provider = {
+
+--- PR-head/h2.cpp
++++ build-source/h2.cpp
+@@ -702,6 +702,10 @@
+       if (!has_va_base || !has_va_size ||
+           !h2_parse_hex(stream.requested_va_base, &base) ||
+           !h2_parse_hex(stream.requested_va_size, &size) || size > SIZE_MAX) {
++        LUPINE_LOG_ERROR("Rejected malformed HTTP/2 VA request: base='"
++                         << stream.requested_va_base << "' size='"
++                         << stream.requested_va_size << "' has_base="
++                         << has_va_base << " has_size=" << has_va_size);
+         status = 400;
+       } else if (lupine_va_reserve_server(transport->conn, base,
+                                           static_cast<size_t>(size)) < 0) {
+

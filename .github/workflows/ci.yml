@@ -1,0 +1,391 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  python-tests:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements.txt
+      - run: python -m pip install -r requirements.txt
+      - run: python -m pip install pip-audit
+      - run: python -m pip install pytest
+      # Pillow 13.0.0 is affected by CVE-2026-137940; the client does not use
+      # PIL.ImageMath and upstream's fix is merged but not released yet.
+      - run: pip-audit --ignore-vuln CVE-2026-137940 -r requirements.txt
+      - run: python -m pytest -q tests
+      - run: python -m py_compile device_identity.py gui_server.py llama_rpc.py start_vm.py rpc_adapter.py rpc_client_proxy.py rpc_supervisor.py lupine_rpc.py
+
+  linux-backend-tests:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements-linux.txt
+      - run: python -m pip install -r requirements-linux.txt pytest
+      - run: python -m pytest -p no:cacheprovider -q tests/test_linux_backend.py tests/test_linux_image_download.py tests/test_linux_identity.py tests/test_linux_qemu_accel_fallback.py
+
+  macos-package:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15-intel
+            architecture: x86_64
+          - runner: macos-15
+            architecture: arm64
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements-linux.txt
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.5.0"
+      - name: Install macOS build tools
+        run: brew install cmake meson ninja qemu
+      - name: Verify architecture and test macOS backend
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = "${{ matrix.architecture }}"
+          python -m pip install -r requirements-linux.txt pytest
+          python -m pytest -p no:cacheprovider -q tests/test_macos_backend.py
+      - name: Build, install, and smoke-test macOS GUI and TUI
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash macos/packaging/build-release.sh
+          archive="macos/dist/HighNet-macOS-${{ matrix.architecture }}.zip"
+          (cd macos/dist && shasum -a 256 -c "HighNet-macOS-${{ matrix.architecture }}.zip.sha256")
+          bash -n macos/packaging/install-qemu.sh
+          test "$(unzip -Z1 "$archive" | grep -Fx 'HighNet.app/Contents/MacOS/HighNet')"
+          test "$(unzip -Z1 "$archive" | grep -Fx 'HighNet.app/Contents/Resources/metal-runtime/MANIFEST.json')"
+          test "$(unzip -Z1 "$archive" | grep -Fx 'HighNet.app/Contents/Resources/qemu/bin/qemu-system-x86_64')"
+          test "$(unzip -Z1 "$archive" | grep -Fx 'HighNet.app/Contents/Resources/qemu/bin/qemu-img')"
+          test "$(unzip -Z1 "$archive" | grep -Fx 'bin/highnet-tui')"
+          temp="$RUNNER_TEMP/highnet-macos-smoke"
+          mkdir -p "$temp"
+          unzip -q "$archive" -d "$temp"
+          test "$(unzip -Z1 "$archive" | grep -Fx 'bin/install-qemu.sh')"
+          "$temp/bin/install-qemu.sh"
+          "$temp/bin/install-cli.sh" "$temp/cli"
+          test -L "$temp/cli/highnet-tui"
+          test -L "$temp/cli/highnet-vm"
+          app="$temp/HighNet.app/Contents/MacOS"
+          "$temp/cli/highnet-tui" --version | grep -Fx "HighNetTUI $(cat VERSION)"
+          port=18765
+          HIGHNET_DATA_DIR="$temp/data" "$app/HighNet" --no-browser --host 127.0.0.1 --port "$port" >"$temp/gui.log" 2>&1 &
+          server=$!
+          trap 'kill "$server" 2>/dev/null || true; wait "$server" 2>/dev/null || true' EXIT
+          python - "$port" "$temp/HighNet.app/Contents/Resources/metal-runtime/MANIFEST.json" "$temp/gui.log" <<'PY'
+          import json, platform, sys, time
+          from urllib.request import urlopen
+          base = f"http://127.0.0.1:{sys.argv[1]}"
+          for attempt in range(80):
+              try:
+                  with urlopen(base + "/api/session", timeout=1) as response:
+                      assert response.status == 200
+                  with urlopen(base + "/api/config", timeout=180) as response:
+                      config = json.load(response)
+                      assert config["host_os"] == "darwin", f"unexpected host OS: {config.get('host_os')!r}"
+                      assert config["linux"]["qemu_available"] is True, f"QEMU unavailable in packaged app: {config['linux'].get('qemu_available')!r}"
+                  with open(sys.argv[2], encoding="utf-8") as source:
+                      manifest = json.load(source)
+                  assert manifest["release"] == "b13070", f"unexpected Metal runtime release: {manifest.get('release')!r}"
+                  assert manifest["backend"] == "metal", f"unexpected Metal backend: {manifest.get('backend')!r}"
+                  assert manifest["host"]["architecture"] == platform.machine(), f"Metal architecture mismatch: {manifest['host'].get('architecture')!r} != {platform.machine()!r}"
+                  with urlopen(base + "/", timeout=3) as response:
+                      assert response.status == 200 and b"HighNet" in response.read()
+                  print("macOS GUI/API/QEMU smoke: PASS")
+                  break
+              except OSError:
+                  if attempt == 79:
+                      with open(sys.argv[3], encoding="utf-8", errors="replace") as log:
+                          print(log.read(), file=sys.stderr)
+                      raise
+                  time.sleep(.25)
+          PY
+          tui_output="$(script -q /dev/null env HIGHNET_API_URL="http://127.0.0.1:$port" HIGHNET_TUI_SMOKE_EXIT=1 "$temp/cli/highnet-tui")"
+          printf '%s' "$tui_output" | grep -Fq OPEN_TUI_RENDERER_OK
+          echo 'macOS TUI/API smoke: PASS'
+      - uses: actions/upload-artifact@v4
+        continue-on-error: true
+        with:
+          name: highnet-macos-${{ matrix.architecture }}-${{ github.run_number }}
+          path: |
+            macos/dist/HighNet-macOS-${{ matrix.architecture }}.zip
+            macos/dist/HighNet-macOS-${{ matrix.architecture }}.zip.sha256
+          if-no-files-found: error
+          retention-days: 14
+
+  linux-deb-package:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.5.0"
+      - uses: actions/cache@v4
+        with:
+          path: linux/build/llama-runtime-cache
+          key: highnet-linux-llama-${{ hashFiles('linux/packaging/llama-runtime-assets.json') }}
+      - name: Build and verify DEB
+        shell: bash
+        run: |
+          set -euo pipefail
+          HIGHNET_VERSION="$(cat VERSION)" bash linux/packaging/build-deb.sh
+          package="$(find linux/dist -maxdepth 1 -type f -name 'highnet_*_amd64.deb' -print -quit)"
+          test -n "$package"
+          test "$(dpkg-deb -f "$package" Architecture)" = amd64
+          dpkg-deb --contents "$package" > "$RUNNER_TEMP/highnet-deb.contents"
+          grep -F '/usr/bin/highnet-gui' "$RUNNER_TEMP/highnet-deb.contents"
+          grep -F '/usr/bin/highnet-tui' "$RUNNER_TEMP/highnet-deb.contents"
+          for path in /usr/bin/highnet-vm /usr/share/applications/highnet.desktop /etc/highnet/highnet.env.example /usr/share/doc/highnet/THIRD_PARTY_NOTICES.md /opt/highnet/llama-runtime/MANIFEST.json; do
+            grep -F "$path" "$RUNNER_TEMP/highnet-deb.contents"
+          done
+          if grep -E '/(\.config/|\.local/|machine-id|compute\.qcow2|node_modules/|linux/build/|dist-single/)' "$RUNNER_TEMP/highnet-deb.contents"; then
+            echo 'Unexpected user data or build output in DEB' >&2
+            exit 1
+          fi
+          sha256sum "$package" | tee "$package.sha256"
+          sudo apt-get update
+          sudo apt-get install -y "./$package"
+          sudo dpkg -V highnet
+          /opt/highnet/highnet-tui-runtime --version
+          qemu-system-x86_64 --version
+          python3 - <<'PY'
+          import subprocess
+          import time
+
+          command = ["qemu-system-x86_64", "-machine", "q35,accel=tcg", "-nodefaults", "-display", "none", "-monitor", "none", "-serial", "none", "-no-reboot", "-S", "-m", "128", "-smp", "1"]
+          qemu = subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
+          try:
+              time.sleep(0.5)
+              if qemu.poll() is not None:
+                  raise RuntimeError(f"QEMU TCG startup failed: {qemu.stderr.read()}")
+              print("DEB QEMU TCG startup: PASS")
+          finally:
+              qemu.terminate()
+              qemu.wait(timeout=5)
+          PY
+          HIGHNET_DATA_DIR="$RUNNER_TEMP/highnet-deb-data" XDG_CONFIG_HOME="$RUNNER_TEMP/highnet-deb-config" HIGHNET_FRONTEND_DIR=/opt/highnet/frontend PYTHONPATH=/opt/highnet/linux:/opt/highnet python3 - <<'PY'
+          import os
+          import subprocess
+          import sys
+          import time
+          from urllib.request import urlopen
+
+          port = 18765
+          env = os.environ.copy()
+          env["HIGHNET_GUI_PORT"] = str(port)
+          server = subprocess.Popen(
+              [sys.executable, "-m", "highnet_linux", "--no-browser", "--host", "127.0.0.1", "--port", str(port)],
+              env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+          )
+          base = f"http://127.0.0.1:{port}"
+          try:
+              for attempt in range(60):
+                  if server.poll() is not None:
+                      raise RuntimeError(f"GUI server exited with {server.returncode}")
+                  try:
+                      with urlopen(base + "/api/session", timeout=1) as response:
+                          assert response.status == 200
+                      break
+                  except OSError:
+                      if attempt == 59:
+                          raise
+                      time.sleep(0.25)
+              with urlopen(base + "/api/config", timeout=2) as response:
+                  assert response.status == 200
+              with urlopen(base + "/", timeout=2) as response:
+                  assert response.status == 200 and b"HighNet" in response.read()
+              print("DEB installed loopback GUI/API smoke: PASS")
+          finally:
+              server.terminate()
+              server.wait(timeout=5)
+          PY
+          mkdir -p "$HOME/.config/highnet" "$HOME/.local/share/highnet"
+          printf 'keep-on-remove\n' > "$HOME/.config/highnet/ci-preservation-sentinel"
+          printf 'keep-on-remove\n' > "$HOME/.local/share/highnet/ci-preservation-sentinel"
+          sudo apt-get remove -y highnet
+          test -f "$HOME/.config/highnet/ci-preservation-sentinel"
+          test -f "$HOME/.local/share/highnet/ci-preservation-sentinel"
+          test ! -e /usr/bin/highnet-gui
+      - uses: actions/upload-artifact@v4
+        continue-on-error: true
+        with:
+          name: highnet-deb-${{ github.run_number }}
+          path: |
+            linux/dist/highnet_*_amd64.deb
+            linux/dist/highnet_*_amd64.deb.sha256
+          if-no-files-found: error
+          retention-days: 14
+
+  linux-rpm-package:
+    runs-on: ubuntu-24.04
+    container: fedora:45
+    steps:
+      - name: Install RPM build tools
+        run: dnf install -y rpm-build git tar gzip findutils coreutils
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.5.0"
+      - uses: actions/cache@v4
+        with:
+          path: linux/build/llama-runtime-cache
+          key: highnet-linux-llama-${{ hashFiles('linux/packaging/llama-runtime-assets.json') }}
+      - name: Build and verify RPM
+        shell: bash
+        run: |
+          set -euo pipefail
+          HIGHNET_VERSION="$(cat VERSION)" bash linux/packaging/build-rpm.sh
+          package="$(find linux/dist -maxdepth 1 -type f -name 'highnet-*.x86_64.rpm' -print -quit)"
+          test -n "$package"
+          test "$(rpm -qp --qf '%{ARCH}' "$package")" = x86_64
+          rpm -qpl "$package" > "$RUNNER_TEMP/highnet-rpm.contents"
+          grep -Fx '/usr/bin/highnet-gui' "$RUNNER_TEMP/highnet-rpm.contents"
+          grep -Fx '/usr/bin/highnet-tui' "$RUNNER_TEMP/highnet-rpm.contents"
+          for path in /usr/bin/highnet-vm /usr/share/applications/highnet.desktop /etc/highnet/highnet.env.example /usr/share/doc/highnet/THIRD_PARTY_NOTICES.md /opt/highnet/llama-runtime/MANIFEST.json; do
+            grep -Fx "$path" "$RUNNER_TEMP/highnet-rpm.contents"
+          done
+          if grep -E '/(\.config/|\.local/|machine-id|compute\.qcow2|node_modules/|linux/build/|dist-single/)' "$RUNNER_TEMP/highnet-rpm.contents"; then
+            echo 'Unexpected user data or build output in RPM' >&2
+            exit 1
+          fi
+          sha256sum "$package" | tee "$package.sha256"
+          dnf -y install "$package"
+          rpm -V highnet
+          /opt/highnet/highnet-tui-runtime --version
+          qemu-system-x86_64 --version
+          python3 - <<'PY'
+          import subprocess
+          import time
+
+          command = ["qemu-system-x86_64", "-machine", "q35,accel=tcg", "-nodefaults", "-display", "none", "-monitor", "none", "-serial", "none", "-no-reboot", "-S", "-m", "128", "-smp", "1"]
+          qemu = subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
+          try:
+              time.sleep(0.5)
+              if qemu.poll() is not None:
+                  raise RuntimeError(f"QEMU TCG startup failed: {qemu.stderr.read()}")
+              print("RPM QEMU TCG startup: PASS")
+          finally:
+              qemu.terminate()
+              qemu.wait(timeout=5)
+          PY
+          HIGHNET_DATA_DIR="$RUNNER_TEMP/highnet-rpm-data" XDG_CONFIG_HOME="$RUNNER_TEMP/highnet-rpm-config" HIGHNET_FRONTEND_DIR=/opt/highnet/frontend PYTHONPATH=/opt/highnet/linux:/opt/highnet python3 - <<'PY'
+          import os
+          import subprocess
+          import sys
+          import time
+          from urllib.request import urlopen
+
+          port = 18766
+          env = os.environ.copy()
+          env["HIGHNET_GUI_PORT"] = str(port)
+          server = subprocess.Popen(
+              [sys.executable, "-m", "highnet_linux", "--no-browser", "--host", "127.0.0.1", "--port", str(port)],
+              env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+          )
+          base = f"http://127.0.0.1:{port}"
+          try:
+              for attempt in range(60):
+                  if server.poll() is not None:
+                      raise RuntimeError(f"GUI server exited with {server.returncode}")
+                  try:
+                      with urlopen(base + "/api/session", timeout=1) as response:
+                          assert response.status == 200
+                      break
+                  except OSError:
+                      if attempt == 59:
+                          raise
+                      time.sleep(0.25)
+              with urlopen(base + "/api/config", timeout=2) as response:
+                  assert response.status == 200
+              with urlopen(base + "/", timeout=2) as response:
+                  assert response.status == 200 and b"HighNet" in response.read()
+              print("RPM installed loopback GUI/API smoke: PASS")
+          finally:
+              server.terminate()
+              server.wait(timeout=5)
+          PY
+          mkdir -p "$HOME/.config/highnet" "$HOME/.local/share/highnet"
+          printf 'keep-on-remove\n' > "$HOME/.config/highnet/ci-preservation-sentinel"
+          printf 'keep-on-remove\n' > "$HOME/.local/share/highnet/ci-preservation-sentinel"
+          dnf -y remove highnet
+          test -f "$HOME/.config/highnet/ci-preservation-sentinel"
+          test -f "$HOME/.local/share/highnet/ci-preservation-sentinel"
+          test ! -e /usr/bin/highnet-gui
+      - uses: actions/upload-artifact@v4
+        continue-on-error: true
+        with:
+          name: highnet-rpm-${{ github.run_number }}
+          path: |
+            linux/dist/highnet-*.x86_64.rpm
+            linux/dist/highnet-*.x86_64.rpm.sha256
+          if-no-files-found: error
+          retention-days: 14
+
+  frontend-build:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
+      - run: npm audit --audit-level=moderate
+      - run: npm run build
+
+  packaging-bootstrapper-smoke:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: powershell -NoProfile -ExecutionPolicy Bypass -File packaging/test-bootstrapper.ps1
+
+  secret-scan:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      # Scan the checked-out tree, not Git history: the historical .vnc_secret
+      # is intentionally retained and must not be reintroduced into current files.
+      - name: Scan working tree with Gitleaks
+        run: |
+          mkdir -p "$RUNNER_TEMP/source-scan"
+          git archive --format=tar HEAD | tar -xf - -C "$RUNNER_TEMP/source-scan"
+          docker run --rm -v "$RUNNER_TEMP/source-scan:/repo:ro" zricethezav/gitleaks:v8.25.0 dir --redact --no-banner /repo

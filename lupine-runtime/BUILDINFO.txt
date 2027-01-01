@@ -1,0 +1,8 @@
+LUPINE Windows Server built from PR #615 head a619857296df510f8f9055b8e1705339c81646f7.
+CUDA Toolkit family: 11.8.0 (redist compiler 11.8.89).
+The host-specific Windows CUDA VMM provider reserves a driver-selected VA window
+and tracks disjoint per-connection arenas. This is required because the GTX 1050 Ti
+driver 560.94 rejects the PR's fixed VA address hint.
+The exact local source diff is in LOCAL-PATCHES.patch.
+Server executable SHA-256:
+0931C919DAFC95260F8270C6B9C2AB2E6F7F4CE0769C5CE5492C9FD419CC4203

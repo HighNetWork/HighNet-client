@@ -1,0 +1,19 @@
+{
+  "name": "highnet-tui",
+  "private": true,
+  "version": "1.0.6",
+  "type": "module",
+  "scripts": {
+    "dev": "bun run src/main.ts",
+    "prebuild": "bun run scripts/generate-notices.ts",
+    "prebuild:linux": "bun run scripts/generate-notices.ts",
+    "build": "bun run build:windows",
+    "build:windows": "bun build --compile --target=bun-windows-x64 --outfile=dist/highnet-tui-runtime.exe src/main.ts",
+    "build:linux": "bun build --compile --target=bun-linux-x64 --outfile=dist/highnet-tui-linux-x64 src/main.ts",
+    "test": "bun test"
+  },
+  "dependencies": {
+    "@opentui/core": "0.9.18",
+    "qrcode-generator": "^2.0.4"
+  }
+}

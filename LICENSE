@@ -1,0 +1,59 @@
+HighNet DePIN Network Use License
+Version 1.0 — 2027-01-01
+
+Copyright (c) 2027 HighNetWork
+
+1. Purpose and limited permission
+
+This software and its accompanying documentation (the "Software") are
+proprietary. HighNetWork grants you a limited, non-exclusive, non-transferable,
+revocable permission to access, use, reproduce, and modify the Software only to
+the extent reasonably necessary to operate a client node that provides compute
+resources to the HighNet DePIN network (the "Permitted Purpose").
+
+2. Restrictions
+
+Except for the limited permission in Section 1, all rights are reserved. You
+must not use, reproduce, modify, distribute, sublicense, sell, rent, publish,
+or make the Software available to another person for any purpose outside the
+Permitted Purpose. You must not use the Software to operate or support another
+network, product, or service, or to provide compute resources outside the
+HighNet DePIN network.
+
+You may not remove or alter copyright, attribution, or license notices. You may
+not redistribute source or binaries, except that an operator may make the
+minimum copies reasonably required to install and run its own HighNet node.
+Any permitted modification or copy remains subject to this license and may be
+used only for the Permitted Purpose.
+
+3. Third-party materials
+
+Third-party components are governed by their own licenses. This license does
+not replace or limit those licenses. The applicable notices and terms for such
+components continue to apply.
+
+4. No other grant
+
+No patent, trademark, or other intellectual-property right is granted except
+for the limited permission expressly stated in Section 1. Public availability
+of the repository does not expand that permission.
+
+5. Termination
+
+The permission in Section 1 terminates automatically if you materially breach
+this license. Upon termination, you must stop using the Software and destroy
+copies that you are not otherwise legally required to retain.
+
+6. Disclaimer and liability
+
+TO THE MAXIMUM EXTENT PERMITTED BY LAW, THE SOFTWARE IS PROVIDED "AS IS",
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, EXPRESS OR IMPLIED. HIGHNETWORK
+AND CONTRIBUTORS ARE NOT LIABLE FOR ANY CLAIM, DAMAGES, OR OTHER LIABILITY
+ARISING FROM, OUT OF, OR IN CONNECTION WITH THE SOFTWARE OR ITS USE.
+
+7. Questions and permissions
+
+For written permission beyond the Permitted Purpose, contact HighNetWork
+through its official project channels. Any additional permission must be in
+writing and issued by a person authorized to act for the relevant rights
+holder.

@@ -1,0 +1,42 @@
+build/*
+dist-single/
+qemu/*
+vm/*
+venv/*
+# Keep the pinned Windows RPC server hashes and upstream manifest in source;
+# exclude the large CUDA/Vulkan dependency trees from Git.
+llama-runtime/*
+!llama-runtime/MANIFEST.json
+!llama-runtime/UPSTREAM.md
+!llama-runtime/cuda/
+llama-runtime/cuda/*
+!llama-runtime/cuda/ggml-rpc-server.exe
+!llama-runtime/vulkan/
+llama-runtime/vulkan/*
+!llama-runtime/vulkan/ggml-rpc-server.exe
+
+# Python-generated files
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+
+# frontend
+frontend/node_modules
+frontend/dist
+frontend/tsconfig.tsbuildinfo
+tui/node_modules
+tui/dist
+linux/build
+linux/dist
+macos/build
+macos/dist
+tui/THIRD_PARTY_NOTICES.md
+
+# Local data, secrets and logs
+compute.qcow2
+.highnet_vm_profile.json
+.env
+.env.*
+*.log
+.highnet_ui_preferences.json
