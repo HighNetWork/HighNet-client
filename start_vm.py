@@ -43,7 +43,7 @@ def _client_config():
 
 _CLIENT_CONFIG = _client_config()
 
-DEFAULT_NODE_API_URL = ""
+DEFAULT_NODE_API_URL = "https://node-api.highnet.work"
 LEGACY_LOOPBACK_API_URL = "http://127.0.0.1:8081"
 
 

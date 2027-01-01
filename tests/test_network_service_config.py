@@ -8,14 +8,14 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import start_vm
 
 
-def test_network_service_requires_configuration(monkeypatch):
+def test_network_service_defaults_to_production(monkeypatch):
     monkeypatch.delenv("HIGHNET_NODE_API_URL", raising=False)
     monkeypatch.setattr(start_vm, "_CLIENT_CONFIG", {})
 
-    assert start_vm._configured_node_api_url() == ""
+    assert start_vm._configured_node_api_url() == "https://node-api.highnet.work"
 
 
-def test_network_service_does_not_restore_legacy_loopback_default(monkeypatch):
+def test_network_service_migrates_legacy_loopback_default(monkeypatch):
     monkeypatch.delenv("HIGHNET_NODE_API_URL", raising=False)
     monkeypatch.setattr(
         start_vm,
@@ -23,7 +23,7 @@ def test_network_service_does_not_restore_legacy_loopback_default(monkeypatch):
         {"api_url": "http://127.0.0.1:8081"},
     )
 
-    assert start_vm._configured_node_api_url() == ""
+    assert start_vm._configured_node_api_url() == "https://node-api.highnet.work"
 
 
 def test_node_api_preserves_explicit_environment_override(monkeypatch):

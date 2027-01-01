@@ -16,14 +16,12 @@ from urllib.parse import urlsplit, urljoin
 from .identity import load_or_issue_certificate, sign_device_request
 from .paths import qcow2_path
 
-DEFAULT_NODE_API_URL = ""
+DEFAULT_NODE_API_URL = "https://node-api.highnet.work"
 
 
 def _api_url() -> str:
     value = os.environ.get("HIGHNET_NODE_API_URL", DEFAULT_NODE_API_URL).rstrip("/")
     parsed = urlsplit(value)
-    if not parsed.netloc:
-        raise RuntimeError("HIGHNET_NODE_API_URL is not configured")
     if parsed.scheme != "https" and not (parsed.scheme == "http" and parsed.hostname in {"127.0.0.1", "localhost", "::1"}):
         raise RuntimeError("HighNet network service must use HTTPS except on loopback")
     return value

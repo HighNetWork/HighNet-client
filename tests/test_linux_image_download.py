@@ -29,6 +29,9 @@ class _Response(io.BytesIO):
 
 
 def _configure_download(monkeypatch, tmp_path, manifest, payload, free_bytes=10**9, image_responses=None):
+    # Download tests use a hermetic URL fixture; never let a production default
+    # turn a mocked image test into a request to the live service.
+    monkeypatch.setenv("HIGHNET_NODE_API_URL", "https://node.example")
     target = tmp_path / "data" / "compute.qcow2"
     requests = []
     responses = [_Response(json.dumps(manifest).encode("utf-8")), *(image_responses or [_Response(payload)])]

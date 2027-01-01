@@ -35,11 +35,10 @@ def client(tmp_path, monkeypatch):
     return app.test_client(), app
 
 
-def test_linux_network_service_requires_configuration(monkeypatch):
+def test_linux_default_network_service_is_production(monkeypatch):
     monkeypatch.delenv("HIGHNET_NODE_API_URL", raising=False)
-    assert linux_vm.DEFAULT_NODE_API_URL == ""
-    with pytest.raises(RuntimeError, match="HIGHNET_NODE_API_URL is not configured"):
-        linux_image._api_url()
+    assert linux_vm.DEFAULT_NODE_API_URL == "https://node-api.highnet.work"
+    assert linux_image._api_url() == "https://node-api.highnet.work"
 
 
 def test_linux_session_and_api_write_authorization(client):

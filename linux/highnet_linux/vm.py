@@ -391,8 +391,6 @@ class VmManager:
 
     def _unlock_credential(self) -> bytearray:
         api_url = os.environ.get("HIGHNET_NODE_API_URL", DEFAULT_NODE_API_URL).rstrip("/")
-        if not api_url:
-            raise RuntimeError("HIGHNET_NODE_API_URL is not configured")
         parsed = urlsplit(api_url)
         if parsed.scheme != "https" and not (parsed.scheme == "http" and parsed.hostname in {"127.0.0.1", "localhost", "::1"}):
             raise RuntimeError("HighNet network service must use HTTPS except on loopback")
