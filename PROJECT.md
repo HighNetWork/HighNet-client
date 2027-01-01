@@ -36,5 +36,6 @@ build requirements and compatibility limits.
 
 ## License
 
-This source is governed by `LICENSE`. It may be used only to provide compute
-resources to the HighNet DePIN network, subject to that license's conditions.
+No license is granted for this source. All rights are reserved by HighNetWork;
+use, reproduction, modification, or distribution requires prior written
+permission from the rights holder.

@@ -48,5 +48,6 @@ settings and trusted deployment channels.
 
 ## License
 
-Use is restricted by the [HighNet DePIN Network Use License](LICENSE). Public
-visibility does not grant general permission to use or reproduce the software.
+No license is granted for this repository. All rights are reserved by
+HighNetWork. You may not use, reproduce, modify, or distribute this software
+without prior written permission from the rights holder.
