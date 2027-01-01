@@ -15,7 +15,7 @@ server implementation.
 
 ## Release downloads
 
-Release packages are listed on the [GitHub Releases page](https://github.com/HighNetWork/HighNet-client/releases/latest).
+Release packages, when published, will be listed on the [GitHub Releases page](https://github.com/HighNetWork/HighNet-client/releases).
 Verify the published SHA-256 checksums before installing. Current packages may
 not be digitally signed.
 
