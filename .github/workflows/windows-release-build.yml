@@ -1,0 +1,135 @@
+name: Windows release build
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows-release-build:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements.txt
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.5.0"
+
+      - name: Install build dependencies
+        shell: pwsh
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt
+          python -m pip install pyinstaller
+          npm ci --prefix frontend
+          npm run build --prefix frontend
+          bun install --cwd tui --frozen-lockfile
+          choco install qemu --yes --no-progress
+
+      - name: Stage QEMU runtime
+        shell: pwsh
+        run: |
+          $source = 'C:\Program Files\qemu'
+          if (-not (Test-Path (Join-Path $source 'qemu-system-x86_64.exe'))) {
+            $candidate = Get-ChildItem 'C:\Program Files' -Directory |
+              Where-Object { Test-Path (Join-Path $_.FullName 'qemu-system-x86_64.exe') } |
+              Select-Object -First 1
+            if (-not $candidate) { throw 'QEMU installer did not provide qemu-system-x86_64.exe.' }
+            $source = $candidate.FullName
+          }
+          New-Item -ItemType Directory -Force qemu | Out-Null
+          Copy-Item (Join-Path $source '*') qemu -Recurse -Force
+          if (-not (Test-Path 'qemu\qemu-system-x86_64.exe')) { throw 'Bundled QEMU executable is missing.' }
+          if (-not (Test-Path 'qemu\qemu-img.exe')) { throw 'Bundled qemu-img.exe is missing.' }
+
+      - name: Stage pinned llama.cpp GPU runtimes
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $manifest = Get-Content llama-runtime\MANIFEST.json -Raw | ConvertFrom-Json
+          foreach ($backend in @('cuda','vulkan')) {
+            $server = Join-Path 'llama-runtime' (Join-Path $manifest.backends.$backend.directory $manifest.server_executable.relative_path)
+            $hash = (Get-FileHash $server -Algorithm SHA256).Hash.ToLowerInvariant()
+            if ($hash -ne $manifest.server_executable.sha256) { throw "Pinned $backend RPC server hash mismatch: $hash" }
+          }
+          $assets = @(
+            @{ name='llama-b13070-bin-win-cuda-12.4-x64.zip'; sha='420B551E3D8A68235FF8D4101AA6E5B6F3DC42AFEEC9AD1B893FD5BBAC870EEF'; target='llama-runtime\cuda' },
+            @{ name='cudart-llama-bin-win-cuda-12.4-x64.zip'; sha='8C79A9B226DE4B3CACFD1F83D24F962D0773BE79F1E7B75C6AF4DED7E32AE1D6'; target='llama-runtime\cuda' },
+            @{ name='llama-b13070-bin-win-vulkan-x64.zip'; sha='7BC6F9D767629CDD1A30917BF3BCB01DE9509B59E3D13F714410F1EFF87068F7'; target='llama-runtime\vulkan' }
+          )
+          foreach ($asset in $assets) {
+            $archive = Join-Path $env:RUNNER_TEMP $asset.name
+            $unpack = Join-Path $env:RUNNER_TEMP ([guid]::NewGuid().ToString('N'))
+            $url = "https://github.com/ggml-org/llama.cpp/releases/download/b13070/$($asset.name)"
+            Invoke-WebRequest -Uri $url -OutFile $archive
+            $actual = (Get-FileHash $archive -Algorithm SHA256).Hash
+            if ($actual -ne $asset.sha) { throw "SHA-256 mismatch for $($asset.name): $actual" }
+            Expand-Archive -LiteralPath $archive -DestinationPath $unpack
+            $destination = Join-Path $PWD $asset.target
+            New-Item -ItemType Directory -Force $destination | Out-Null
+            if ($asset.name -eq 'llama-b13070-bin-win-cuda-12.4-x64.zip') {
+              $marker = Get-ChildItem $unpack -Filter 'ggml-cuda.dll' -Recurse | Select-Object -First 1
+              if (-not $marker) { throw 'Pinned CUDA archive has no ggml-cuda.dll.' }
+              Copy-Item (Join-Path $marker.DirectoryName '*') $destination -Recurse -Force
+            } elseif ($asset.name -eq 'llama-b13070-bin-win-vulkan-x64.zip') {
+              $marker = Get-ChildItem $unpack -Filter 'ggml-vulkan.dll' -Recurse | Select-Object -First 1
+              if (-not $marker) { throw 'Pinned Vulkan archive has no ggml-vulkan.dll.' }
+              Copy-Item (Join-Path $marker.DirectoryName '*') $destination -Recurse -Force
+            } else {
+              foreach ($required in @('cudart64_12.dll','cublas64_12.dll','cublasLt64_12.dll')) {
+                $file = Get-ChildItem $unpack -Filter $required -Recurse | Select-Object -First 1
+                if (-not $file) { throw "Pinned CUDA runtime archive is missing $required." }
+                Copy-Item $file.FullName $destination -Force
+              }
+            }
+          }
+          foreach ($required in @('ggml-rpc-server.exe','ggml-cuda.dll','cudart64_12.dll','cublas64_12.dll','cublasLt64_12.dll')) {
+            if (-not (Test-Path (Join-Path 'llama-runtime\cuda' $required))) { throw "CUDA runtime is missing $required." }
+          }
+          foreach ($required in @('ggml-rpc-server.exe','ggml-vulkan.dll')) {
+            if (-not (Test-Path (Join-Path 'llama-runtime\vulkan' $required))) { throw "Vulkan runtime is missing $required." }
+          }
+
+      - name: Test TUI and build GUI/TUI single-file packages
+        shell: pwsh
+        run: |
+          bun test --cwd tui
+          powershell -NoProfile -ExecutionPolicy Bypass -File packaging/build-single.ps1 -Variant GUI
+          powershell -NoProfile -ExecutionPolicy Bypass -File packaging/build-single.ps1 -Variant TUI
+
+      - name: Verify packages and checksums
+        shell: pwsh
+        run: |
+          foreach ($name in @('HighNet.exe','HighNetTUI.exe')) {
+            $path = Join-Path 'dist-single' $name
+            if (-not (Test-Path $path)) { throw "Missing release package: $name" }
+            $process = Start-Process -FilePath (Resolve-Path $path) -ArgumentList '--verify-package' -Wait -PassThru -WindowStyle Hidden
+            if ($process.ExitCode -ne 0) { throw "$name package verification failed with $($process.ExitCode)." }
+          }
+          Get-ChildItem dist-single\HighNet*.exe | ForEach-Object {
+            $hash = (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+            "$hash *$($_.Name)" | Add-Content -Encoding ascii dist-single\SHA256SUMS.txt
+          }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: HighNet-Windows-v1.0.7
+          path: |
+            dist-single/HighNet*.exe
+            dist-single/SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 1
