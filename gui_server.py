@@ -699,6 +699,7 @@ def _launch_worker(runtime_dir, bundle_dir, disk_path, qemu_exe, profile):
                 _app_state["launch_done"] = True
                 return
 
+            rpc_info = {}
             if profile.get("gpu_sharing"):
                 gpu_backend = "auto"
                 q.put("Запускаем LUPINE и llama.cpp RPC GPU-серверы...")
