@@ -47,8 +47,27 @@ jobs:
           trap 'rm -rf "$temp"' EXIT
           dpkg-deb -x "$package" "$temp"
           test "$("$temp/opt/highnet/highnet-tui-runtime" --version)" = "HighNetTUI $version"
-          dpkg-deb --contents "$package" | grep -Fq '/usr/bin/highnet-tui'
+          dpkg-deb --contents "$package" | grep -F '/usr/bin/highnet-tui'
           sha256sum "$package" > "$package.sha256"
+          sudo apt-get update
+          sudo apt-get install -y "./$package"
+          highnet-tui --version | grep -Fx "HighNetTUI $version"
+          qemu-system-x86_64 --version
+          python3 - <<'PY'
+          import subprocess
+          import time
+
+          command = ["qemu-system-x86_64", "-machine", "q35,accel=tcg", "-nodefaults", "-display", "none", "-monitor", "none", "-serial", "none", "-no-reboot", "-S", "-m", "128", "-smp", "1"]
+          qemu = subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
+          try:
+              time.sleep(0.5)
+              if qemu.poll() is not None:
+                  raise RuntimeError(f"QEMU TCG startup failed: {qemu.stderr.read()}")
+              print("Installed DEB TUI/QEMU smoke: PASS")
+          finally:
+              qemu.terminate()
+              qemu.wait(timeout=5)
+          PY
       - uses: actions/upload-artifact@v4
         with:
           name: linux-deb
@@ -88,8 +107,26 @@ jobs:
           package="$(find linux/dist -maxdepth 1 -type f -name 'highnet-*.x86_64.rpm' -print -quit)"
           test -n "$package"
           test "$(rpm -qp --qf '%{ARCH}' "$package")" = x86_64
-          rpm -qpl "$package" | grep -Fxq '/usr/bin/highnet-tui'
+          rpm -qpl "$package" | grep -Fx '/usr/bin/highnet-tui'
           sha256sum "$package" > "$package.sha256"
+          dnf -y install "$package"
+          highnet-tui --version | grep -Fx "HighNetTUI $version"
+          qemu-system-x86_64 --version
+          python3 - <<'PY'
+          import subprocess
+          import time
+
+          command = ["qemu-system-x86_64", "-machine", "q35,accel=tcg", "-nodefaults", "-display", "none", "-monitor", "none", "-serial", "none", "-no-reboot", "-S", "-m", "128", "-smp", "1"]
+          qemu = subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
+          try:
+              time.sleep(0.5)
+              if qemu.poll() is not None:
+                  raise RuntimeError(f"QEMU TCG startup failed: {qemu.stderr.read()}")
+              print("Installed RPM TUI/QEMU smoke: PASS")
+          finally:
+              qemu.terminate()
+              qemu.wait(timeout=5)
+          PY
       - uses: actions/upload-artifact@v4
         with:
           name: linux-rpm
@@ -118,8 +155,12 @@ jobs:
           version="$RELEASE_VERSION"
           if [[ "$GITHUB_REF" == refs/tags/v* ]]; then version="${GITHUB_REF_NAME#v}"; fi
           tag="v$version"
-          gh release create "$tag" release-assets/* \
-            --repo "$GITHUB_REPOSITORY" \
-            --target "$GITHUB_SHA" \
-            --title "HighNet $version" \
-            --generate-notes
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$tag" release-assets/* --repo "$GITHUB_REPOSITORY" --clobber
+          else
+            gh release create "$tag" release-assets/* \
+              --repo "$GITHUB_REPOSITORY" \
+              --target "$GITHUB_SHA" \
+              --title "HighNet $version" \
+              --generate-notes
+          fi
