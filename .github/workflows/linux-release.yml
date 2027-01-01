@@ -1,0 +1,125 @@
+name: Linux release
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Release version (without a leading v)
+        required: true
+        default: 1.0.7
+        type: string
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: read
+
+jobs:
+  deb:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.5.0
+      - uses: actions/cache@v4
+        with:
+          path: linux/build/llama-runtime-cache
+          key: highnet-linux-llama-${{ hashFiles('linux/packaging/llama-runtime-assets.json') }}
+      - name: Build and verify DEB and TUI
+        shell: bash
+        env:
+          RELEASE_VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          version="$RELEASE_VERSION"
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then version="${GITHUB_REF_NAME#v}"; fi
+          [[ "$version" =~ ^[0-9A-Za-z.+~-]+$ ]]
+          HIGHNET_VERSION="$version" bash linux/packaging/build-deb.sh
+          package="$(find linux/dist -maxdepth 1 -type f -name 'highnet_*_amd64.deb' -print -quit)"
+          test -n "$package"
+          test "$(dpkg-deb -f "$package" Architecture)" = amd64
+          temp="$(mktemp -d)"
+          trap 'rm -rf "$temp"' EXIT
+          dpkg-deb -x "$package" "$temp"
+          test "$("$temp/opt/highnet/highnet-tui-runtime" --version)" = "HighNetTUI $version"
+          dpkg-deb --contents "$package" | grep -Fq '/usr/bin/highnet-tui'
+          sha256sum "$package" > "$package.sha256"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-deb
+          path: |
+            linux/dist/highnet_*_amd64.deb
+            linux/dist/highnet_*_amd64.deb.sha256
+          if-no-files-found: error
+          retention-days: 7
+
+  rpm:
+    runs-on: ubuntu-24.04
+    container: fedora:45
+    steps:
+      - name: Install build tools
+        run: dnf install -y rpm-build git tar gzip findutils coreutils
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.5.0
+      - uses: actions/cache@v4
+        with:
+          path: linux/build/llama-runtime-cache
+          key: highnet-linux-llama-${{ hashFiles('linux/packaging/llama-runtime-assets.json') }}
+      - name: Build and verify RPM and TUI
+        shell: bash
+        env:
+          RELEASE_VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          version="$RELEASE_VERSION"
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then version="${GITHUB_REF_NAME#v}"; fi
+          [[ "$version" =~ ^[0-9A-Za-z.+~-]+$ ]]
+          HIGHNET_VERSION="$version" bash linux/packaging/build-rpm.sh
+          package="$(find linux/dist -maxdepth 1 -type f -name 'highnet-*.x86_64.rpm' -print -quit)"
+          test -n "$package"
+          test "$(rpm -qp --qf '%{ARCH}' "$package")" = x86_64
+          rpm -qpl "$package" | grep -Fxq '/usr/bin/highnet-tui'
+          sha256sum "$package" > "$package.sha256"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-rpm
+          path: |
+            linux/dist/highnet-*.x86_64.rpm
+            linux/dist/highnet-*.x86_64.rpm.sha256
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    needs: [deb, rpm]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+      - name: Publish GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          version="$RELEASE_VERSION"
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then version="${GITHUB_REF_NAME#v}"; fi
+          tag="v$version"
+          gh release create "$tag" release-assets/* \
+            --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" \
+            --title "HighNet $version" \
+            --generate-notes
