@@ -1,5 +1,6 @@
 name: macOS release
 
+
 on:
   workflow_dispatch:
     inputs:
@@ -12,8 +13,10 @@ on:
     tags:
       - 'v*'
 
+
 permissions:
   contents: write
+
 
 jobs:
   build:
@@ -22,9 +25,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - runner: macos-15-intel
+          - runner: macos-26-intel
             architecture: x86_64
-          - runner: macos-15
+          - runner: macos-26
             architecture: arm64
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 180
@@ -62,51 +65,3 @@ jobs:
           case "$(uname -m)" in
             x86_64) actual_arch=x86_64 ;;
             arm64|aarch64) actual_arch=arm64 ;;
-            *) echo "Unsupported architecture: $(uname -m)" >&2; exit 1 ;;
-          esac
-          test "$actual_arch" = "$expected_arch"
-          bash macos/packaging/build-release.sh
-          archive="macos/dist/HighNet-macOS-$expected_arch.zip"
-          (cd macos/dist && shasum -a 256 -c "HighNet-macOS-$expected_arch.zip.sha256")
-          test "$(unzip -Z1 "$archive" | grep -Fx 'HighNet.app/Contents/MacOS/HighNet')"
-          test "$(unzip -Z1 "$archive" | grep -Fx 'HighNet.app/Contents/Resources/metal-runtime/MANIFEST.json')"
-          test "$(unzip -Z1 "$archive" | grep -Fx 'HighNet.app/Contents/Resources/qemu/bin/qemu-system-x86_64')"
-          test "$(unzip -Z1 "$archive" | grep -Fx 'HighNet.app/Contents/Resources/qemu/bin/qemu-img')"
-          test "$(unzip -Z1 "$archive" | grep -Fx 'bin/highnet-tui')"
-      - uses: actions/upload-artifact@v4
-        with:
-          name: HighNet-macOS-${{ matrix.architecture }}
-          path: |
-            macos/dist/HighNet-macOS-${{ matrix.architecture }}.zip
-            macos/dist/HighNet-macOS-${{ matrix.architecture }}.zip.sha256
-          if-no-files-found: error
-          retention-days: 7
-
-  publish:
-    name: Attach macOS assets to GitHub release
-    needs: build
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/download-artifact@v4
-        with:
-          pattern: HighNet-macOS-*
-          merge-multiple: true
-          path: release-assets
-      - name: Verify release assets
-        run: |
-          set -euo pipefail
-          test -f release-assets/HighNet-macOS-x86_64.zip
-          test -f release-assets/HighNet-macOS-arm64.zip
-          cd release-assets
-          shasum -a 256 -c HighNet-macOS-x86_64.zip.sha256
-          shasum -a 256 -c HighNet-macOS-arm64.zip.sha256
-      - uses: softprops/action-gh-release@v2
-        with:
-          tag_name: ${{ inputs.release_tag || github.ref_name }}
-          name: HighNet ${{ inputs.release_tag || github.ref_name }} (macOS)
-          generate_release_notes: true
-          files: |
-            release-assets/HighNet-macOS-x86_64.zip
-            release-assets/HighNet-macOS-x86_64.zip.sha256
-            release-assets/HighNet-macOS-arm64.zip
-            release-assets/HighNet-macOS-arm64.zip.sha256
