@@ -30,15 +30,14 @@ mkdir -p "$build_dir" "$install_dir" "$bundle/bin" "$bundle/lib" "$bundle/share"
 # those probes non-fatal while leaving QEMU's own warnings-as-errors disabled.
 cxx_wrapper="$work/clang-cxx-no-unknown-warning-error"
 cat >"$cxx_wrapper" <<'EOF'
-#!/bin/sh
-exec /usr/bin/clang++ "$@" -Wno-error=unknown-warning-option
+#!/bin/bash
+args=()
+for arg in "$@"; do
+  case "$arg" in
+    -Werror=unknown-warning-option) ;;
+    *) args+=("$arg") ;;
+  esac
+done
+exec /usr/bin/clang++ "${args[@]}"
 EOF
 chmod 0755 "$cxx_wrapper"
-(
-  cd "$build_dir"
-  CXX="$cxx_wrapper" "$source_dir/configure" --prefix="$install_dir" --target-list=x86_64-softmmu \
-    --disable-download --disable-guest-agent --enable-slirp --enable-capstone \
-    --disable-fdt --disable-sdl --disable-gtk --enable-cocoa \
-    --enable-relocatable --enable-strip --disable-werror
-)
-ninja -C "$build_dir" -j"$(sysctl -n hw.ncpu)"
