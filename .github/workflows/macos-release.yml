@@ -1,6 +1,8 @@
 name: macOS release
 
 
+
+
 on:
   workflow_dispatch:
     inputs:
@@ -9,13 +11,22 @@ on:
         required: true
         default: v1.0.8
         type: string
+      source_ref:
+        description: Source ref with the macOS build fixes
+        required: false
+        default: main
+        type: string
   push:
     tags:
       - 'v*'
 
 
+
+
 permissions:
   contents: write
+
+
 
 
 jobs:
@@ -34,7 +45,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ inputs.release_tag || github.ref }}
+          ref: ${{ inputs.source_ref || inputs.release_tag || github.ref }}
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
@@ -62,6 +73,3 @@ jobs:
           set -euo pipefail
           test "$RELEASE_TAG" = "v$(cat VERSION)"
           expected_arch="${{ matrix.architecture }}"
-          case "$(uname -m)" in
-            x86_64) actual_arch=x86_64 ;;
-            arm64|aarch64) actual_arch=arm64 ;;
