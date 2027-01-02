@@ -1,6 +1,13 @@
 name: macOS release
 
 on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: Existing release tag to build and attach assets to
+        required: true
+        default: v1.0.8
+        type: string
   push:
     tags:
       - 'v*'
@@ -24,7 +31,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ github.ref }}
+          ref: ${{ inputs.release_tag || github.ref }}
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
@@ -38,17 +45,29 @@ jobs:
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: '1.5.0'
-      - name: Install build tools
-        run: brew install cmake meson ninja
-      - name: Verify tag version and build release package
-        shell: bash
+      - name: Install Meson without changing runner Homebrew links
         run: |
           set -euo pipefail
-          test "${GITHUB_REF_NAME}" = "v$(cat VERSION)"
-          test "$(uname -m)" = "${{ matrix.architecture }}"
+          command -v cmake
+          command -v ninja
+          python -m pip install --disable-pip-version-check 'meson==1.6.1'
+      - name: Verify tag version and build release package
+        shell: bash
+        env:
+          RELEASE_TAG: ${{ inputs.release_tag || github.ref_name }}
+        run: |
+          set -euo pipefail
+          test "$RELEASE_TAG" = "v$(cat VERSION)"
+          expected_arch="${{ matrix.architecture }}"
+          case "$(uname -m)" in
+            x86_64) actual_arch=x86_64 ;;
+            arm64|aarch64) actual_arch=arm64 ;;
+            *) echo "Unsupported architecture: $(uname -m)" >&2; exit 1 ;;
+          esac
+          test "$actual_arch" = "$expected_arch"
           bash macos/packaging/build-release.sh
-          archive="macos/dist/HighNet-macOS-${{ matrix.architecture }}.zip"
-          (cd macos/dist && shasum -a 256 -c "HighNet-macOS-${{ matrix.architecture }}.zip.sha256")
+          archive="macos/dist/HighNet-macOS-$expected_arch.zip"
+          (cd macos/dist && shasum -a 256 -c "HighNet-macOS-$expected_arch.zip.sha256")
           test "$(unzip -Z1 "$archive" | grep -Fx 'HighNet.app/Contents/MacOS/HighNet')"
           test "$(unzip -Z1 "$archive" | grep -Fx 'HighNet.app/Contents/Resources/metal-runtime/MANIFEST.json')"
           test "$(unzip -Z1 "$archive" | grep -Fx 'HighNet.app/Contents/Resources/qemu/bin/qemu-system-x86_64')"
@@ -64,7 +83,7 @@ jobs:
           retention-days: 7
 
   publish:
-    name: Publish GitHub release
+    name: Attach macOS assets to GitHub release
     needs: build
     runs-on: ubuntu-latest
     steps:
@@ -83,7 +102,8 @@ jobs:
           shasum -a 256 -c HighNet-macOS-arm64.zip.sha256
       - uses: softprops/action-gh-release@v2
         with:
-          name: HighNet ${{ github.ref_name }} (macOS)
+          tag_name: ${{ inputs.release_tag || github.ref_name }}
+          name: HighNet ${{ inputs.release_tag || github.ref_name }} (macOS)
           generate_release_notes: true
           files: |
             release-assets/HighNet-macOS-x86_64.zip
